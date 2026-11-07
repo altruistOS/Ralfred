@@ -112,6 +112,28 @@ export function AdvancedPane({ values, set }: PaneProps) {
       <div className="pf-note">One path per line. Saved automatically.</div>
 
       <div className="pf-title" style={{ marginTop: 28 }}>
+        Default fallback engine
+      </div>
+      <div className="pf-note">
+        When nothing matches, Enter searches the typed text with this engine.
+      </div>
+      <select
+        id="pf-default-engine"
+        className="pf-input"
+        value={String(values.default_web_search ?? '')}
+        onChange={(e) => set('default_web_search', e.target.value)}
+      >
+        <option value="">Google (built-in)</option>
+        {rows
+          .filter((r) => r.kw.trim() !== '')
+          .map((r) => (
+            <option key={r.kw} value={r.kw}>
+              {r.kw}
+            </option>
+          ))}
+      </select>
+
+      <div className="pf-title" style={{ marginTop: 28 }}>
         Web search keyword → URL
       </div>
       <div className="pf-note">Type '{'kw query'}' in the panel to open the matching URL.</div>

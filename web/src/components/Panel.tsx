@@ -360,6 +360,12 @@ export function Panel({ state, dispatch }: Props) {
         if (s.items.length > 0) {
           e.preventDefault()
           void bridge.exec(s.sel)
+        } else if (s.query.trim() !== '') {
+          // No rows at all (e.g. fallbacks disabled, or a file-mode miss):
+          // Alfred still searches the typed text on Enter — do it with the
+          // configured default engine instead of swallowing the keypress.
+          e.preventDefault()
+          void bridge.webSearch(s.query.trim())
         }
       }
     }

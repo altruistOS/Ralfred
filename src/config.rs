@@ -76,7 +76,17 @@ pub struct Config {
     /// router offers web searches for the typed text (SPEC §3.2 step 5).
     #[serde(default = "default_true")]
     pub fallbacks: bool,
+    /// Engine Enter falls back to when nothing matched: a key of `web_search`
+    /// (Alfred's Default Results → fallback web search). Empty = built-in
+    /// Google. Persisted so a user can make e.g. Bilibili the default.
+    #[serde(default = "default_web_search_engine")]
+    pub default_web_search: String,
 }
+
+fn default_web_search_engine() -> String {
+    "g".into()
+}
+
 
 impl Default for Config {
     fn default() -> Self {
@@ -107,6 +117,7 @@ impl Default for Config {
             translucent: true,
             file_roots: Vec::new(),
             fallbacks: true,
+            default_web_search: default_web_search_engine(),
             launch_mode: "panel".into(),
             features_enabled: std::collections::HashMap::new(),
         }

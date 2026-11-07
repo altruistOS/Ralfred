@@ -129,11 +129,15 @@ function FieldRow({
     case 'select':
       ctl = (
         <select id={id} value={text} onChange={(e) => commit(e.target.value, true)}>
-          {(field.options || []).map((o) => (
-            <option key={o} value={o}>
-              {o}
-            </option>
-          ))}
+          {(field.options || []).map((o) => {
+            const v = typeof o === 'string' ? o : o.value
+            const l = typeof o === 'string' ? o : o.label
+            return (
+              <option key={v} value={v}>
+                {l}
+              </option>
+            )
+          })}
         </select>
       )
       break

@@ -361,28 +361,42 @@ pub fn route(query: &str, cfg: &Config, store: &Store) -> Vec<Candidate> {
         results.extend(path_candidates(q));
     }
 
-    // 8. fallbacks — offered only when nothing else matched (Default Results
-    // pane: "Only show fallbacks when there are no results"; the pane notes
-    // "By default, Alfred shows Google, Amazon and Wikipedia"). Deliberate
-    // narrowing: only a single-token query falls back, so a mistyped multi-word
-    // feature keyword does not silently turn into a web search (SPEC §5.1).
+    // 8. fallbacks — Alfred's Default Results band: when no band matched, the
+    // typed text is offered as a web search. `default_web_search` names the
+    // engine that leads the band (Enter executes row 0), so the user can make
+    // any keyword from `web_search` the default. Multi-word queries fall back
+    // too: typing a phrase and pressing Enter must search it, which is what
+    // Alfred does when no file/app matches. (The earlier single-token
+    // narrowing left a multi-word miss with zero rows and Enter doing
+    // nothing — the reported bug.)
     if results.is_empty()
         && cfg.fallbacks
-        && q.chars().count() >= 2
-        && !q.chars().any(char::is_whitespace)
+        && !q.trim().is_empty()
         // A query that named a file-search mode asked for files; answering it
         // with web fallbacks (and echoing the mode prefix into the query) would
         // be wrong, so those modes never fall back (SPEC §8.21).
         && file_search_mode(q).is_none()
     {
+        let primary = default_web_url(q, cfg);
+        let primary_name = engine_name(&cfg.default_web_search, &primary);
+        results.push(Candidate {
+            title: format!("Search {primary_name} for '{q}'"),
+            subtitle: format!("Fallback — {primary}"),
+            path: Some(primary),
+            score: 10.0,
+            kind: Kind::WebSearch,
+            action: None,
+        });
         for (name, url) in [
-            ("Google", "https://www.google.com/search?q={query}"),
             ("Amazon", "https://www.amazon.com/s?k={query}"),
             (
                 "Wikipedia",
                 "https://en.wikipedia.org/wiki/Special:Search?search={query}",
             ),
         ] {
+            if name == primary_name {
+                continue;
+            }
             let target = url.replace("{query}", &url_encode(q));
             results.push(Candidate {
                 title: format!("Search {name} for '{q}'"),
@@ -455,6 +469,54 @@ fn url_encode(s: &str) -> String {
         }
     }
     out
+}
+
+/// The URL Enter opens when nothing matched: the engine named by
+/// `default_web_search` (a key of `web_search`), else Google. Both `{query}`
+/// and `{q}` are substituted, so custom templates work either way.
+pub fn default_web_url(q: &str, cfg: &Config) -> String {
+    let key = cfg.default_web_search.trim();
+    let tmpl = cfg
+        .web_search
+        .get(key)
+        .or_else(|| cfg.web_search.get("g"))
+        .map(String::as_str)
+        .unwrap_or("https://www.google.com/search?q={query}");
+    let enc = url_encode(q);
+    tmpl.replace("{query}", &enc).replace("{q}", &enc)
+}
+
+/// Display name for a fallback engine: well-known keywords keep their brand
+/// name, anything else is derived from the URL host (www.google.com → Google,
+/// search.bilibili.com → Bilibili).
+pub(crate) fn engine_name(key: &str, url: &str) -> String {
+    match key {
+        "g" => return "Google".into(),
+        "yt" => return "YouTube".into(),
+        "wiki" => return "Wikipedia".into(),
+        "bb" => return "Bilibili".into(),
+        "gt" => return "GitHub".into(),
+        "amazon" => return "Amazon".into(),
+        _ => {}
+    }
+    let host = url
+        .split("://")
+        .nth(1)
+        .unwrap_or(url)
+        .split('/')
+        .next()
+        .unwrap_or("")
+        .trim_start_matches("www.");
+    let parts: Vec<&str> = host.split('.').collect();
+    let label = if parts.len() >= 2 {
+        parts[parts.len() - 2]
+    } else {
+        host
+    };
+    match label.chars().next() {
+        Some(f) => f.to_uppercase().collect::<String>() + &label[f.len_utf8()..],
+        None => "Web".into(),
+    }
 }
 
 pub fn exec_action(a: Action) -> std::io::Result<()> {
@@ -640,10 +702,11 @@ mod tests {
         );
     }
 
-    /// SPEC §3.2 step 5 / §5.1 — fallbacks appear only when nothing else
-    /// matched, and only for a single-token query.
+    /// SPEC §3.2 step 5 — fallbacks appear only when nothing else matched, for
+    /// single- and multi-word queries alike, and the engine named by
+    /// `default_web_search` leads so Enter searches with the user's choice.
     #[test]
-    fn fallbacks_only_when_nothing_matched_and_single_token() {
+    fn fallbacks_when_nothing_matched_and_default_engine_configurable() {
         let _guard = crate::tests::env_lock();
         let home = std::env::temp_dir().join(format!("ralfred_router_fb_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
@@ -656,6 +719,13 @@ mod tests {
         let mut off = Config::load();
         off.fallbacks = false;
         let disabled = route("zzqxjv", &off, &store);
+        let mut bb = Config::load();
+        bb.web_search.insert(
+            "bb".into(),
+            "https://search.bilibili.com/all?keyword={query}".into(),
+        );
+        bb.default_web_search = "bb".into();
+        let bili = route("zzqxjv", &bb, &store);
         std::env::remove_var("RALFRED_HOME");
         let _ = std::fs::remove_dir_all(&home);
 
@@ -664,11 +734,22 @@ mod tests {
         assert!(miss.iter().any(|c| c.title.contains("Amazon")));
         assert!(miss.iter().any(|c| c.title.contains("Wikipedia")));
         assert!(miss[0].path.as_deref().unwrap_or("").contains("zzqxjv"));
+        assert_eq!(
+            multi.len(),
+            3,
+            "a multi-word miss must fall back too (Enter has to search it): {multi:?}"
+        );
         assert!(
-            multi.is_empty(),
-            "a mistyped multi-word keyword must not become a web search: {multi:?}"
+            multi[0].path.as_deref().unwrap_or("").contains("zzqxjv+wwqk"),
+            "the whole phrase is searched: {:?}",
+            multi[0].path
         );
         assert!(disabled.is_empty(), "fallbacks:false suppresses the band");
+        assert!(
+            bili[0].title.contains("Bilibili") && bili[0].path.as_deref().unwrap_or("").contains("search.bilibili.com"),
+            "default_web_search leads the band: {:?}",
+            bili[0]
+        );
         // A query that named a file-search mode asked for files, so it must not
         // be answered with web fallbacks echoing the prefix (SPEC §8.21).
         let quick = route("'zzqxjv", &cfg, &store);

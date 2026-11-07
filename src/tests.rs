@@ -399,3 +399,57 @@ fn features_enable_disable_gating() {
     std::env::remove_var("RALFRED_HOME");
     let _ = std::fs::remove_dir_all(&home);
 }
+
+/// Default Results fallback engine: the schema offers the user's own keyword
+/// map (plus the built-in Google row), PATCH validates the choice, and adding
+/// a keyword and selecting it in one PATCH works.
+#[test]
+fn default_web_search_schema_and_patch() {
+    let _lock = env_lock();
+    let home = std::env::temp_dir().join(format!("rf_defeng_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    // NB: no install::use_sandbox here — it pins a process-wide OnceCell, so
+    // whichever test calls it first would win and break the install lifecycle
+    // test. Settings only need RALFRED_HOME.
+    std::env::set_var("RALFRED_HOME", &home);
+    std::env::set_var("RALFRED_INSTALL_NOLAUNCHD", "1");
+
+    let s = crate::settings::schema();
+    let ws = s["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|sec| sec["id"] == "websearch")
+        .expect("websearch section");
+    let f = ws["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["key"] == "default_web_search")
+        .expect("default_web_search field");
+    assert_eq!(f["type"], "select");
+    let opts = f["options"].as_array().unwrap();
+    assert!(opts.iter().any(|o| o["value"] == ""), "built-in Google row");
+    assert!(opts.iter().any(|o| o["value"] == "g"), "map keys offered: {opts:?}");
+    assert!(
+        opts.iter().any(|o| o["label"].as_str().unwrap_or("").starts_with("Google")),
+        "labels are human names: {opts:?}"
+    );
+
+    assert!(
+        crate::settings::patch(&serde_json::json!({"default_web_search": "nope"})).is_err(),
+        "an unknown engine keyword must be rejected"
+    );
+    assert!(crate::settings::patch(&serde_json::json!({"default_web_search": "g"})).is_ok());
+    assert_eq!(crate::settings::get()["default_web_search"], "g");
+    // add + select in one PATCH (the UI can send both from one screen)
+    assert!(crate::settings::patch(&serde_json::json!({
+        "web_search": {"bb": "https://search.bilibili.com/all?keyword={query}"},
+        "default_web_search": "bb"
+    }))
+    .is_ok());
+    assert_eq!(crate::settings::get()["default_web_search"], "bb");
+
+    std::env::remove_var("RALFRED_HOME");
+    let _ = std::fs::remove_dir_all(&home);
+}

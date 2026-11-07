@@ -7,6 +7,19 @@ use crate::config::Config;
 use serde_json::{json, Value};
 
 pub fn schema() -> Value {
+    // The default-engine dropdown is built from the user's own keyword map, so
+    // it can never name an engine that does not exist.
+    let cfg = Config::load();
+    let mut keys: Vec<String> = cfg.web_search.keys().cloned().collect();
+    keys.sort();
+    let mut engines: Vec<Value> = vec![json!({"value": "", "label": "Google (built-in)"})];
+    for k in &keys {
+        let url = cfg.web_search.get(k).cloned().unwrap_or_default();
+        engines.push(json!({
+            "value": k,
+            "label": format!("{} — {}", crate::router::engine_name(k, &url), k),
+        }));
+    }
     json!({
         "sections": [
             {"id": "general", "title": "General", "fields": [
@@ -36,6 +49,8 @@ pub fn schema() -> Value {
                  "hint": "one path per line, ~ allowed — searched by ' , open, find, in"},
             ]},
             {"id": "websearch", "title": "Web Search", "fields": [
+                {"key": "default_web_search", "type": "select", "label": "Default fallback engine",
+                 "hint": "Enter searches with this engine when nothing matches", "options": engines},
                 {"key": "web_search", "type": "map", "label": "Keyword → URL template",
                  "hint": "use {query} in the URL"},
             ]},
@@ -58,6 +73,7 @@ pub fn get() -> Value {
         "default_scope": cfg.default_scope,
         "file_roots": cfg.file_roots,
         "web_search": cfg.web_search,
+        "default_web_search": cfg.default_web_search,
         "version": env!("CARGO_PKG_VERSION"),
     })
 }
@@ -140,6 +156,17 @@ pub fn patch(body: &Value) -> Result<(), String> {
             }
         }
         cfg.web_search = m;
+    }
+    if let Some(v) = body.get("default_web_search").and_then(|v| v.as_str()) {
+        let v = v.trim();
+        // Validated after the map patch above, so a PATCH that adds the keyword
+        // and selects it in the same body works.
+        if !v.is_empty() && !cfg.web_search.contains_key(v) {
+            return Err(format!(
+                "default_web_search must be a keyword of web_search (got '{v}')"
+            ));
+        }
+        cfg.default_web_search = v.to_string();
     }
     if let Some(lal) = body.get("launch_at_login").and_then(|v| v.as_bool()) {
         let _ = if lal {

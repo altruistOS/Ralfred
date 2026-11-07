@@ -108,6 +108,30 @@ fn api_body(sh: &Arc<Shared>, proxy: &EventLoopProxy<UserEvent>, req: &wry::http
                         .body(Cow::Owned(json.into_bytes()))
                         .unwrap();
                 }
+                "/websearch" => {
+                    // Enter with an empty result list: search the typed text with
+                    // the configured default engine (Default Results fallback).
+                    let mut q = String::new();
+                    for part in query.split('&') {
+                        if let Some(v) = part.strip_prefix("q=") {
+                            q = url_decode(v);
+                        }
+                    }
+                    let q = q.trim().to_string();
+                    if q.is_empty() {
+                        return Response::builder()
+                            .status(StatusCode::BAD_REQUEST)
+                            .body(Cow::Owned(br#"{"ok":false}"#.to_vec()))
+                            .unwrap();
+                    }
+                    let cfg = crate::config::Config::load();
+                    let url = crate::router::default_web_url(&q, &cfg);
+                    Store::knowledge().record_query(&q);
+                    let _ = crate::router::exec_action(crate::router::Action::OpenUrl(url));
+                    EXEC_ACK.store(true, std::sync::atomic::Ordering::SeqCst);
+                    let _ = proxy.send_event(UserEvent(HIDE));
+                    Cow::Owned(br#"{"ok":true}"#.to_vec())
+                }
                 "/exec" => {
                     let n: usize = query
                         .strip_prefix("id=")

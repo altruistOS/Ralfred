@@ -355,10 +355,11 @@ echo "== 12. file search keywords, fallbacks, options (SPEC 5.2 / 8.21 / 8.22) =
 # §5.2 — a file keyword whose back end is unavailable explains itself in one row
 chk "file-tags-reports-unavailable" "tag index"            "$($R 'tags rust')"
 chk "file-inside-reports-off"       "Content search is off" "$($R 'in rust')"
-# §8.21 — a file-search mode must never be answered by a web fallback, and a
-# mistyped multi-token keyword must not become a search either
+# §8.21 — a file-search mode must never be answered by a web fallback; a
+# multi-token miss DOES fall back (Enter has to search the phrase, like Alfred)
 chk_absent "file-quick-no-web-fallback" "Search Google"  "$($R "'zzqxjv")"
-chk_absent "fallback-multi-token-none"  "Search Google"  "$($R 'zzqxjv wwqk')"
+chk        "fallback-multi-token-search" "Search Google"  "$($R 'zzqxjv wwqk')"
+chk        "fallback-multi-token-phrase" "zzqxjv+wwqk"    "$($R 'zzqxjv wwqk')"
 # the default fallbacks are Google, Amazon and Wikipedia
 chk "fallback-single-token-google"      "Search Google"  "$($R 'zzqxjv')"
 chk "fallback-single-token-amazon"      "Amazon"         "$($R 'zzqxjv')"

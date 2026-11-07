@@ -37,6 +37,12 @@ export function exec(id: number): Promise<void> {
   return getQuiet('/exec?id=' + id)
 }
 
+// Enter with an empty result list: search the typed text with the configured
+// default engine (Alfred's Default Results fallback).
+export function webSearch(q: string): Promise<void> {
+  return getQuiet('/websearch?q=' + encodeURIComponent(q))
+}
+
 export function ql(id: number): Promise<void> {
   return getQuiet('/ql?id=' + id)
 }

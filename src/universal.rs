@@ -19,10 +19,38 @@ pub fn run_action(id: &str, target: &str) -> std::io::Result<()> {
         }
         "alfred.action.copypath" => crate::router::set_clipboard(t),
         "alfred.action.delete" => {
-            Command::new("osascript")
-                .arg("-e")
-                .arg(format!("tell application \"Finder\" to delete POSIX file \"{t}\""))
-                .status()?;
+            // Move to Trash via the filesystem instead of asking Finder: the
+            // AppleScript route pops an automation-permission prompt, blocks
+            // until Finder answers, and steals focus mid-search. A rename into
+            // ~/.Trash is what Alfred's "Move to Trash" ends up doing anyway.
+            let trash = dirs::home_dir()
+                .unwrap_or_else(|| std::path::PathBuf::from("/tmp"))
+                .join(".Trash");
+            std::fs::create_dir_all(&trash)?;
+            let src = std::path::Path::new(t);
+            let name = src
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default();
+            let mut dst = trash.join(&name);
+            let mut n = 2;
+            while dst.exists() {
+                let stem = src
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                let ext = src
+                    .extension()
+                    .map(|s| format!(".{}", s.to_string_lossy()))
+                    .unwrap_or_default();
+                dst = trash.join(format!("{stem} {n}{ext}"));
+                n += 1;
+            }
+            std::fs::rename(src, &dst).or_else(|_| {
+                // cross-volume: copy then unlink
+                std::fs::copy(src, &dst)?;
+                std::fs::remove_file(src)
+            })?;
             Ok(())
         }
         "alfred.action.getinfo" => {

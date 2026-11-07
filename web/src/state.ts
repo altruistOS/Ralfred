@@ -20,7 +20,7 @@ export interface SettingsField {
   label: string
   type: string
   hint?: string
-  options?: string[]
+  options?: (string | { value: string; label: string })[]
   restart?: boolean
   min?: number
   max?: number

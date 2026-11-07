@@ -34,11 +34,21 @@ signature, Gatekeeper).
 **Build from source**:
 `cd web && npm install && npm run build && cd .. && cargo build --release && bash make_app.sh`.
 
+### Default results → web fallback
+
+Type anything: apps, preference panes and the files in your search folders are
+matched first (the panel shows the file/app hits, never a blocking Spotlight
+call). When **nothing** matches — or when you press Enter on an empty list —
+the typed text is searched with the **default fallback engine**. Pick it in
+Settings → Advanced → *Default fallback engine*: any keyword from your web-search
+map (e.g. `bb` for Bilibili), or leave it on Google. Multi-word phrases are
+searched whole (`zzqxjv wwqk` → `q=zzqxjv+wwqk`).
+
 ## Testing
 
 ```
-cargo test            # 111 unit tests
-bash tests/e2e.sh     # 111 end-to-end feature checks, exit 0 = all green
+cargo test            # 122 unit tests
+bash tests/e2e.sh     # 128 end-to-end feature checks, exit 0 = all green
 ```
 
 The e2e suite runs against a throwaway `RALFRED_HOME` with `RALFRED_NOACT=1`, so
