@@ -251,8 +251,20 @@ pub fn run(tag: &str) -> Result<(), String> {
                 if !src.exists() {
                     return Err(format!("nothing at '{arg}'"));
                 }
-                // Finder handles cross-volume moves, name collisions and the
-                // "put back" metadata that a bare rename into ~/.Trash loses.
+                // Fast, silent path: a plain same-volume rename into ~/.Trash,
+                // matching how universal-action delete moved files without
+                // triggering Finder automation prompts or stealing focus.
+                let name = src
+                    .file_name()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .ok_or("no file name")?;
+                let trash = dirs::home_dir().unwrap_or_default().join(".Trash");
+                let dest = trash.join(&name);
+                if !dest.exists() && std::fs::rename(src, &dest).is_ok() {
+                    return Ok(());
+                }
+                // Cross-volume moves and name collisions fall back to Finder,
+                // which can move across volumes and pick a unique name.
                 osa(&format!(
                     "tell application \"Finder\" to delete POSIX file \"{}\"",
                     esc(arg)

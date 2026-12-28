@@ -79,9 +79,10 @@ The `features.system.*` verbs are routed as keywords: `sleep`, `lock`,
 `preferences`, `help`. A user workflow keyword of the same name always wins
 (§8.1 conflict rule). `forcequit <app>` terminates that running application,
 bare `forcequit` opens the system Force Quit window, `lock` uses the real
-Control-Command-Q shortcut, `trash` delegates to Finder (so cross-volume moves
-and name collisions work), and `preferences` raises the running panel's
-settings window. Execution is skipped under `RALFRED_NOACT=1`.
+Control-Command-Q shortcut, `trash` silently moves into `~/.Trash` on the same
+volume and falls back to Finder for cross-volume moves or name collisions, and
+`preferences` raises the running panel's settings window. Execution is skipped
+under `RALFRED_NOACT=1`.
 
 ## Testing
 

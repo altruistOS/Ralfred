@@ -1,6 +1,6 @@
 cask "ralfred" do
   version "0.1.2"
-  sha256 "c76cb457a604139062b76f2fda279fcc8566a93ee14527bdfa80725254d0ef50"
+  sha256 "db546c7902f68c2f6522d880b464ceb1d4b521d04c4958ced0d965e1ee8e8124"
 
   url "https://github.com/altruistOS/Ralfred/releases/download/v#{version}/Ralfred-#{version}.dmg"
   name "Ralfred"
