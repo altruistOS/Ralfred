@@ -41,8 +41,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleName</key><string>Ralfred</string>
   <key>CFBundleDisplayName</key><string>Ralfred</string>
   <key>CFBundleIdentifier</key><string>com.kleo.ralfred</string>
-  <key>CFBundleVersion</key><string>0.14</string>
-  <key>CFBundleShortVersionString</key><string>0.14</string>
+  <key>CFBundleVersion</key><string>0.1.2</string>
+  <key>CFBundleShortVersionString</key><string>0.1.2</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleExecutable</key><string>ralfred</string>
   <key>CFBundleIconFile</key><string>ralfred</string>

@@ -44,11 +44,50 @@ Settings → Advanced → *Default fallback engine*: any keyword from your web-s
 map (e.g. `bb` for Bilibili), or leave it on Google. Multi-word phrases are
 searched whole (`zzqxjv wwqk` → `q=zzqxjv+wwqk`).
 
+### Stock web-search keywords
+
+Every install ships with these keywords (the ones added to the user's own
+Alfred Web Search pane, now defaults):
+
+| Keyword | Service | Template |
+|---|---|---|
+| `g` | Google | `https://www.google.com/search?q={query}` |
+| `yt` | YouTube | `https://www.youtube.com/results?search_query={query}` |
+| `wiki` | Wikipedia | `https://en.wikipedia.org/wiki/{query}` |
+| `bb` | Bilibili | `https://search.bilibili.com/all?keyword={query}` |
+| `zh` | Zhihu | `https://www.zhihu.com/search?type=content&q={query}` |
+| `bi` | Bing (CN) | `https://cn.bing.com/search?q={query}` |
+| `gt` | GitHub repos | `https://github.com/search?q={query}&type=repositories` |
+
+Existing configs that predate a keyword get the missing stock ones seeded on
+load (custom URLs are never overwritten), and the whole map stays editable in
+Settings → Advanced → *Web search keyword → URL*.
+
+### Calculator: press Enter to copy
+
+Enter on a calculation copies the result to the clipboard as plain UTF-8 text
+(and closes the panel) — the Alfred 5 behaviour. The same path backs the
+`ralfred '<expr>' --open` CLI. Besides arithmetic the calculator accepts
+Alfred-style phrases (`30% of 200`, `30% off 200`) and plural/long unit names
+(`10 inches to cm`, `2 hours to minutes`, `5 lbs to kg`).
+
+### System actions
+
+The `features.system.*` verbs are routed as keywords: `sleep`, `lock`,
+`emptytrash`, `shutdown`, `restart`, `logout`, `screensaver`, `hide`,
+`quit <app>`, `quitall`, `forcequit`, `eject <vol>`, `ejectall`, `trash <path>`,
+`preferences`, `help`. A user workflow keyword of the same name always wins
+(§8.1 conflict rule). `forcequit <app>` terminates that running application,
+bare `forcequit` opens the system Force Quit window, `lock` uses the real
+Control-Command-Q shortcut, `trash` delegates to Finder (so cross-volume moves
+and name collisions work), and `preferences` raises the running panel's
+settings window. Execution is skipped under `RALFRED_NOACT=1`.
+
 ## Testing
 
 ```
-cargo test            # 122 unit tests
-bash tests/e2e.sh     # 128 end-to-end feature checks, exit 0 = all green
+cargo test            # 131 unit tests
+bash tests/e2e.sh     # 158 end-to-end feature checks, exit 0 = all green
 ```
 
 The e2e suite runs against a throwaway `RALFRED_HOME` with `RALFRED_NOACT=1`, so
@@ -58,17 +97,18 @@ it never touches real user data and never performs irreversible actions.
 
 | Feature | State |
 |---|---|
-| Native GUI panel (tao + wry WKWebView) | ✅ borderless rounded panel, always-on-top, hide-on-blur with a stale-blur guard, self-tested pipeline over the `ralfred://` protocol |
+| Native GUI panel (tao + wry WKWebView) | ✅ borderless rounded panel, always-on-top, hide-on-blur with a stale-blur guard, self-tested pipeline over the `ralfred://` protocol; **positioned from `NSScreen.visibleFrame`** (menu bar + Dock excluded) and re-anchored on every summon so the panel never sits under the Dock |
 | Menu-bar item | ✅ status item with panel / settings / quit |
 | Global hotkey | ✅ Carbon `RegisterEventHotKey` + run-loop pump, accessibility-gated, live re-registration, press-only forwarding (a press+release pair must toggle once) |
 | Interactive terminal UI | ✅ ratatui; arrows / Enter / Esc, query history |
 | App + preference-pane default results | ✅ scope scan, symlink-safe, fuzzy rank, usage recency |
 | File/document search | ✅ self-built scoped index (`file_roots`, background build) so typing never blocks; `mdfind` content search is opt-in via `RALFRED_CONTENT_SEARCH=1` |
 | File-path search | ✅ `/` and `~/` prefixes with live parent-directory completion |
-| Unit-aware calculator | ✅ `+ - * / ^ %`, `sqrt()`, parentheses; data sizes, lengths, masses, **temperatures** (affine) and durations; incompatible conversions are refused |
+| Unit-aware calculator | ✅ `+ - * / ^ %`, `sqrt()`, parentheses; data sizes, lengths, masses, **temperatures** (affine) and durations; incompatible conversions are refused; `30% of 200` / `30% off 200`; plural unit aliases; **Enter copies the result as plain text** |
+| System actions | ✅ `sleep`/`lock`/`emptytrash`/`shutdown`/`restart`/`logout`/`screensaver`/`hide`/`quit <app>`/`quitall`/`forcequit`/`eject`/`ejectall`/`trash`/`preferences`/`help` keywords, workflow-conflict aware |
 | Snippets | ✅ `snippets.alfdb`-compatible store, auto-expansion via CGEventTap, and the full dynamic-placeholder grammar (`{clipboard:N.trim}`, `{date +1d:EEEE}`, `{random:1..10}`, `{cursor}`, …) with `ignoredynamicplaceholders` honoured and a recursion bound |
 | Workflows | ✅ `.alfredworkflow` zip + unpacked dirs (de-duplicated), keyword routing, graph walk with defunct-edge repair, script filters in **JSON and legacy XML**, full `alfred_*` script environment, `variables` / `rerun` |
-| Web-search keywords | ✅ default `g`/`yt`/…, custom keyword→URL map with `{query}` |
+| Web-search keywords | ✅ stock map `g`/`yt`/`wiki`/`bb`/`zh`/`bi`/`gt` seeded into every install (old configs get missing ones on load), custom keyword→URL map with `{query}` |
 | Clipboard history | ✅ `clipboard.alfdb`-compatible, `,` search, `ralfred daemon` poller with frontmost-app attribution, configurable cap |
 | URL history | ✅ `urlhistory.alfdb`-compatible |
 | Universal Actions | ✅ 23 executable `alfred.action.*` ids with kind-based applicability (file / url / text); unknown ids fail loudly |

@@ -22,6 +22,7 @@ pub mod db;
 pub mod index;
 pub mod tray;
 pub mod router;
+pub mod system;
 pub mod search;
 pub mod workflow;
 

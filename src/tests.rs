@@ -453,3 +453,22 @@ fn default_web_search_schema_and_patch() {
     std::env::remove_var("RALFRED_HOME");
     let _ = std::fs::remove_dir_all(&home);
 }
+
+#[test]
+fn calc_alfred_phrases_and_unit_aliases() {
+    // "N% of M" / "N% off M" (Alfred calculator phrasing)
+    assert_eq!(calculate("30% of 200").unwrap(), "60");
+    assert_eq!(calculate("30% off 200").unwrap(), "140");
+    assert!(is_calc("30% of 200"));
+    assert!(is_calc("30% off 200"));
+    // natural plural / word units
+    assert!(calculate("10 inches to cm").unwrap().starts_with("10 inches = 25.4 cm"));
+    assert!(calculate("2 hours to minutes").unwrap().contains("120 minutes"));
+    assert!(calculate("5 lbs to kg").unwrap().contains("2.267962 kg"));
+    assert!(calculate("3 kilometers to miles").unwrap().contains("1.864114 miles"));
+    // the "in" connective must not be confused with the inch unit
+    assert!(calculate("10 in to cm").unwrap().starts_with("10 in = 25.4 cm"));
+    assert!(is_calc("10 inches to cm"));
+    // incompatible dimensions still refuse
+    assert!(calculate("1 m to s").is_none());
+}

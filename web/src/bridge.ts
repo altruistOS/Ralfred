@@ -24,6 +24,12 @@ function getQuiet(path: string): Promise<void> {
     .catch(() => undefined)
 }
 
+function getTextQuiet(path: string): Promise<string> {
+  return fetch(path, { cache: 'no-store' })
+    .then((r) => r.text())
+    .catch(() => '')
+}
+
 // ---- search -------------------------------------------------------------
 
 export function search(q: string, filesOnly = false): Promise<SearchResult[]> {
@@ -113,7 +119,17 @@ export function resize(h: number): void {
     return
   }
   resizeInFlight = true
-  getQuiet('/resize?h=' + n).then(() => {
+  getTextQuiet('/resize?h=' + n).then((t) => {
+    try {
+      const j = JSON.parse(t) as { h?: number; capped?: boolean }
+      if (typeof j.h === 'number') {
+        document.documentElement.style.setProperty('--rf-max-h', j.h + 'px')
+        const root = document.querySelector('.rf-root')
+        if (root) root.classList.toggle('rf-clamped', !!j.capped)
+      }
+    } catch {
+      // Empty or plain reply from an older host: leave the panel unclamped.
+    }
     resizeInFlight = false
     if (resizePending != null) {
       const next = resizePending

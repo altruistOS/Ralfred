@@ -41,15 +41,39 @@ impl Unit {
 
 fn unit(sym: &str) -> Option<Unit> {
     let s = sym.trim().to_lowercase();
-    // affine units carry their own constants
+    // `in` is both the "to" connective and the inch unit: the connective was
+    // already split off by `split_conversion`, so reaching `unit("in")` means the
+    // user really wrote inches.
     if let Some(u) = temp_unit(&s) {
         return Some(u);
     }
     let table = [
-        ("b", Cat::Byte, 1.0), ("k", Cat::Byte, 1024.0), ("kb", Cat::Byte, 1024.0), ("mb", Cat::Byte, 1024.0*1024.0), ("gb", Cat::Byte, 1024.0*1024.0*1024.0), ("tb", Cat::Byte, 1024.0*1024.0*1024.0*1024.0),
-        ("m", Cat::Length, 1.0), ("km", Cat::Length, 1000.0), ("mm", Cat::Length, 0.001), ("cm", Cat::Length, 0.01), ("mi", Cat::Length, 1609.344), ("ft", Cat::Length, 0.3048),
-        ("s", Cat::Time, 1.0), ("sec", Cat::Time, 1.0), ("min", Cat::Time, 60.0), ("h", Cat::Time, 3600.0), ("hour", Cat::Time, 3600.0), ("day", Cat::Time, 86400.0), ("week", Cat::Time, 604800.0), ("year", Cat::Time, 31536000.0),
-        ("kg", Cat::Mass, 1.0), ("g", Cat::Mass, 0.001), ("mg", Cat::Mass, 1e-6), ("lb", Cat::Mass, 0.45359237), ("oz", Cat::Mass, 0.0283495),
+        // data sizes (binary, as Alfred's calculator)
+        ("b", Cat::Byte, 1.0), ("kb", Cat::Byte, 1024.0), ("mb", Cat::Byte, 1024.0*1024.0),
+        ("gb", Cat::Byte, 1024.0*1024.0*1024.0), ("tb", Cat::Byte, 1024.0*1024.0*1024.0*1024.0),
+        // "k" is ambiguous (kelvin vs kilobyte): kelvin wins only when paired
+        // with a temperature unit, which `is_conversion` resolves before this
+        // table is consulted; leave it as the byte alias for bare `1 k to b`.
+        ("k", Cat::Byte, 1024.0),
+        // lengths
+        ("m", Cat::Length, 1.0), ("km", Cat::Length, 1000.0), ("mm", Cat::Length, 0.001),
+        ("cm", Cat::Length, 0.01), ("mi", Cat::Length, 1609.344), ("mile", Cat::Length, 1609.344),
+        ("miles", Cat::Length, 1609.344), ("ft", Cat::Length, 0.3048), ("foot", Cat::Length, 0.3048),
+        ("feet", Cat::Length, 0.3048), ("in", Cat::Length, 0.0254), ("inch", Cat::Length, 0.0254),
+        ("inches", Cat::Length, 0.0254), ("yards", Cat::Length, 0.9144), ("kilometers", Cat::Length, 1000.0),
+        ("kilometer", Cat::Length, 1000.0), ("meters", Cat::Length, 1.0), ("meter", Cat::Length, 1.0),
+        ("centimeters", Cat::Length, 0.01), ("centimeter", Cat::Length, 0.01),
+        ("yd", Cat::Length, 0.9144), ("yard", Cat::Length, 0.9144),
+        // durations
+        ("s", Cat::Time, 1.0), ("sec", Cat::Time, 1.0), ("second", Cat::Time, 1.0),
+        ("seconds", Cat::Time, 1.0), ("min", Cat::Time, 60.0), ("minute", Cat::Time, 60.0),
+        ("minutes", Cat::Time, 60.0), ("h", Cat::Time, 3600.0), ("hr", Cat::Time, 3600.0),
+        ("hour", Cat::Time, 3600.0), ("hours", Cat::Time, 3600.0), ("day", Cat::Time, 86400.0),
+        ("days", Cat::Time, 86400.0), ("week", Cat::Time, 604800.0), ("weeks", Cat::Time, 604800.0),
+        ("year", Cat::Time, 31536000.0), ("years", Cat::Time, 31536000.0),
+        // masses
+        ("kg", Cat::Mass, 1.0), ("g", Cat::Mass, 0.001), ("mg", Cat::Mass, 1e-6),
+        ("lb", Cat::Mass, 0.45359237), ("lbs", Cat::Mass, 0.45359237), ("oz", Cat::Mass, 0.0283495),
     ];
     for (k, c, sc) in table {
         if s == k {
@@ -89,7 +113,7 @@ fn base_sym_of(cat: Cat) -> Option<&'static str> {
 pub fn calculate(expr: &str) -> Option<String> {
     let expr = expr.trim();
     // unit conversion: "N UNIT in|to UNIT"
-    if let Some((lhs, op)) = split_first(expr, ["in", "to", "→"]) {
+    if let Some((lhs, op)) = split_conversion(expr) {
         let (val_str, unit_str) = split_number_unit(lhs.trim())?;
         let from = unit(&unit_str)?;
         let to = unit(op.trim())?;
@@ -101,7 +125,7 @@ pub fn calculate(expr: &str) -> Option<String> {
         // for affine units (temperature), where a plain scale ratio is not.
         let base_v = from.to_base(v);
         let conv = to.from_base(base_v);
-        let mut s = format!("{} {} = {} {}", fmt(v), unit_str.trim(), fmt(conv), unit_str2(op));
+        let mut s = format!("{} {} = {} {}", fmt(v), unit_str.trim(), fmt(conv), unit_str2(&op));
         // base-unit form for readability, e.g. " = 1000000000 B"
         if let Some(base_sym) = base_sym_of(from.cat) {
             let base = base_v;
@@ -111,9 +135,50 @@ pub fn calculate(expr: &str) -> Option<String> {
         }
         return Some(s);
     }
+    // "30% of 200" / "30% off 200" — Alfred's calculator phrasing.
+    if let Some(r) = percent_of(expr) {
+        return Some(fmt(r));
+    }
     // plain arithmetic with functions
     let v = eval_arith(expr)?;
     Some(fmt(v))
+}
+
+/// True when `e` has the `<n>% of|off <rest>` shape (used by is_calc so the
+/// router hands it to `calculate` rather than treating it as a web search).
+fn percent_expr(e: &str) -> bool {
+    let Some(p) = e.find('%') else { return false };
+    let head = e[..p].trim();
+    let tag = e[p + 1..].trim().to_lowercase();
+    if !(tag.starts_with("of") || tag.starts_with("off")) {
+        return false;
+    }
+    head.replace(',', "").parse::<f64>().is_ok()
+        && tag.split_whitespace().nth(1).is_some()
+}
+
+/// `30% of 200` (and `30% off 200` = discount) → 60 (or 140). A bare trailing
+/// `%` after an operand (`50%`) means half.
+fn percent_of(expr: &str) -> Option<f64> {
+    let e = expr.trim();
+    // match: <num>% (of|off) <num>   ...
+    let pct_pos = e.find('%')?;
+    let head = e[..pct_pos].trim();
+    let tag = e[pct_pos + 1..].trim();
+    // Strip the keyword off the ORIGINAL tag (lengths match the lowercase
+    // prefix, so slicing the original keeps the user's operand intact).
+    let lower = tag.to_lowercase();
+    let (kw, tail) = if lower.starts_with("off") {
+        ("off", tag[3..].trim().to_string())
+    } else if lower.starts_with("of") {
+        ("of", tag[2..].trim().to_string())
+    } else {
+        return None;
+    };
+    let pct: f64 = head.replace(',', "").parse().ok()?;
+    let base: f64 = eval_arith(&tail)?;
+    let part = base * pct / 100.0;
+    Some(if kw == "off" { base - part } else { part })
 }
 
 pub fn is_calc(expr: &str) -> bool {
@@ -138,7 +203,15 @@ pub fn is_calc(expr: &str) -> bool {
         .or_else(|| head.strip_prefix("sqrt"))
         .map(|rest| rest.starts_with('('))
         .unwrap_or(false);
-    if e.is_empty() || !(starts_numeric || starts_sqrt) {
+    if e.is_empty() {
+        return false;
+    }
+    // `30% of 200` / `30% off 200` start with a number but carry the word
+    // "of"/"off" after the percent sign, which `calc_tokens` rejects.
+    if percent_expr(e) {
+        return true;
+    }
+    if !(starts_numeric || starts_sqrt) {
         return false;
     }
     // A unit conversion (`1 gb to mb`) contains letters, which the arithmetic
@@ -155,13 +228,51 @@ pub fn is_calc(expr: &str) -> bool {
 /// still routed to `calculate` and then yields no result, which is the
 /// required refusal rather than a wrong number.
 fn is_conversion(e: &str) -> bool {
-    let Some((lhs, rhs)) = split_first(e, ["in", "to", "→"]) else {
+    let Some((lhs, rhs)) = split_conversion(e) else {
         return false;
     };
     let Some((value, from)) = split_number_unit(lhs.trim()) else {
         return false;
     };
     value.replace(',', "").parse::<f64>().is_ok() && unit(&from).is_some() && unit(rhs.trim()).is_some()
+}
+
+/// Split `<value> <unit> (in|to|→) <unit>` into its two sides.
+///
+/// The connective must stand alone as a word: `10 inches to cm` contains "in"
+/// inside "inches", and a plain `rfind("in")` would split there. Try the word
+/// boundary hits right-to-left and keep the first that leaves a numeric value
+/// on the left.
+fn split_conversion(e: &str) -> Option<(String, String)> {
+    let lower = e.to_lowercase();
+    let bytes = lower.as_bytes();
+    // Track the needle's byte length, not just where it starts: the arrow is
+    // three UTF-8 bytes while `chars().count()` is one, and slicing the input
+    // by a character count landed inside `→` and panicked.
+    let mut best: Option<(usize, usize)> = None;
+    for needle in ["→", "to", "in"] {
+        let mut from = 0usize;
+        while let Some(pos) = lower[from..].find(needle) {
+            let abs = from + pos;
+            let before_ok = abs == 0 || !bytes[abs - 1].is_ascii_alphanumeric();
+            let after = abs + needle.len();
+            let after_ok = after >= bytes.len() || !bytes[after].is_ascii_alphanumeric();
+            if before_ok && after_ok {
+                best = Some(match best {
+                    Some((b, len)) if b > abs => (b, len),
+                    _ => (abs, needle.len()),
+                });
+            }
+            from = abs + needle.len();
+        }
+    }
+    let (pos, sep_len) = best?;
+    let lhs = e[..pos].trim().to_string();
+    let rhs = e[pos + sep_len..].trim().to_string();
+    if lhs.is_empty() || rhs.is_empty() {
+        return None;
+    }
+    Some((lhs, rhs))
 }
 
 fn calc_tokens(e: &str) -> bool {
@@ -186,23 +297,6 @@ fn calc_tokens(e: &str) -> bool {
         i += 1;
     }
     seen_op || e.contains('(')
-}
-
-fn split_first<'a>(s: &'a str, ops: impl IntoIterator<Item = &'a str>) -> Option<(String, &'a str)> {
-    let toks: Vec<&str> = ops.into_iter().collect();
-    // find the longest match at any position (not in numbers)
-    for len in (1..=12).rev() {
-        for t in &toks {
-            if t.len() != len {
-                continue;
-            }
-            if let Some(pos) = s.rfind(*t) {
-                let (before, after) = s.split_at(pos);
-                return Some((before.trim().to_string(), &after[t.len()..].trim()));
-            }
-        }
-    }
-    None
 }
 
 fn split_number_unit(s: &str) -> Option<(String, String)> {
@@ -435,6 +529,18 @@ mod tests {
         assert!(c("to m").is_none());
         assert!(c("c to f").is_none());
         assert!(c("").is_none());
+    }
+
+    #[test]
+    fn arrow_conversion_is_split_by_bytes() {
+        let (lhs, rhs) = split_conversion("10 km → mi").unwrap();
+        assert_eq!(lhs, "10 km");
+        assert_eq!(rhs, "mi");
+        let out = c("10 km → mi").unwrap();
+        assert!(out.contains("6.213"), "got {out}");
+        // Both the arrow and the word forms split identically.
+        assert_eq!(split_conversion("10 km to mi"), Some(("10 km".into(), "mi".into())));
+        assert_eq!(split_conversion("10 km in mi"), Some(("10 km".into(), "mi".into())));
     }
 
     #[test]

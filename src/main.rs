@@ -192,6 +192,11 @@ fn run_cli_search(query: &str, open_first: bool) {
 
 fn act(r: &Candidate, store: &Store) {
     if let Some(a) = &r.action {
+        // system actions (sleep/lock/quit app/…): the tag is the whole verb
+        if a.starts_with("system:") {
+            let _ = ralfred::system::run(a);
+            return;
+        }
         // workflow action tag: "<type>:<target>"
         let (typ, target) = a.split_once(':').unwrap_or((a.as_str(), ""));
         if typ.contains("openurl") {

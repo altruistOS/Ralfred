@@ -40,6 +40,11 @@ struct Shared {
     items: Mutex<Vec<Candidate>>,
     lt: Mutex<Option<String>>,
     resize_to: std::sync::atomic::AtomicU32,
+    /// Largest panel height that fits the visible frame of the active display.
+    /// Set on every summon, read by `/resize` so the frontend can switch the
+    /// results list to an internal scroll instead of letting the window grow
+    /// behind the Dock.
+    max_panel_h: std::sync::atomic::AtomicU32,
     /// last query typed in the panel — recorded to qhistory when the panel
     /// commits (exec/hide), mirroring Alfred's `↑`-with-empty-query history.
     last_q: Mutex<String>,
@@ -345,8 +350,27 @@ fn api_body(sh: &Arc<Shared>, proxy: &EventLoopProxy<UserEvent>, req: &wry::http
                 }
                 "/resize" => {
                     if let Some(h) = query.strip_prefix("h=").and_then(|v| v.parse::<u32>().ok()) {
-                        sh.resize_to.store(h, std::sync::atomic::Ordering::SeqCst);
+                        let req = h.clamp(PANEL_MIN_H, PANEL_MAX_H);
+                        let max_h = sh
+                            .max_panel_h
+                            .load(std::sync::atomic::Ordering::SeqCst)
+                            .max(PANEL_MIN_H);
+                        let eff = req.min(max_h);
+                        let capped = req > max_h;
+                        sh.resize_to.store(eff, std::sync::atomic::Ordering::SeqCst);
                         let _ = proxy.send_event(UserEvent(RESIZE));
+                        // Tell the panel whether the window had to be clamped,
+                        // so its results list can switch to an internal scroll
+                        // instead of being clipped below the Dock.
+                        return Response::builder()
+                            .status(StatusCode::OK)
+                            .header("content-type", "application/json")
+                            .header("access-control-allow-origin", "*")
+                            .body(Cow::Owned(
+                                format!("{{\"ok\":true,\"h\":{eff},\"capped\":{capped}}}")
+                                    .into_bytes(),
+                            ))
+                            .unwrap();
                     }
                     Cow::Owned(Vec::new())
                 }
@@ -493,9 +517,85 @@ fn set_panel_vibrancy(win: &tao::window::Window, on: bool) {
 #[cfg(not(target_os = "macos"))]
 fn set_panel_vibrancy(_win: &tao::window::Window, _on: bool) {}
 
+const PANEL_WIDTH: f64 = 718.0;
+const PANEL_MIN_H: u32 = 71;
+const PANEL_MAX_H: u32 = 972;
+/// Fraction of the usable screen height between its top edge and the panel.
+const PANEL_TOP_FRACTION: f64 = 0.16;
+/// Breathing room kept between the panel's bottom edge and the visible frame.
+const PANEL_BOTTOM_MARGIN: f64 = 12.0;
+
+/// Logical geometry of the screen the panel should appear on, in the
+/// top-left-origin coordinate system tao expects for `with_position`.
+/// `(x, y, width, height)`.
+///
+/// Chooses the display under the mouse pointer (the one the user is working
+/// on), then falls back to `mainScreen` / the first display. Uses
+/// `visibleFrame` — the area NOT hidden by the menu bar or the Dock — converted
+/// from Cocoa's bottom-left origin: `top = (frameHeight - visible.maxY)`.
+#[cfg(target_os = "macos")]
+fn panel_screen_geometry(_fallback_w: f64) -> Option<(f64, f64, f64, f64)> {
+    let mtm = objc2_foundation::MainThreadMarker::new()?;
+    let screens = objc2_app_kit::NSScreen::screens(mtm);
+    let mouse = objc2_app_kit::NSEvent::mouseLocation();
+    let scr = screens
+        .iter()
+        .find(|s| {
+            let f = s.frame();
+            mouse.x >= f.origin.x
+                && mouse.x < f.origin.x + f.size.width
+                && mouse.y >= f.origin.y
+                && mouse.y < f.origin.y + f.size.height
+        })
+        .or_else(|| objc2_app_kit::NSScreen::mainScreen(mtm))
+        .or_else(|| screens.iter().next())?;
+    let frame = scr.frame();
+    let vis = scr.visibleFrame();
+    // Cocoa bottom-left -> top-left origin
+    let top = frame.size.height - (vis.origin.y + vis.size.height);
+    Some((vis.origin.x, top, vis.size.width, vis.size.height))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn panel_screen_geometry(_fallback_w: f64) -> Option<(f64, f64, f64, f64)> {
+    None
+}
+
+/// Where the panel's top-left corner goes: horizontally centred on the usable
+/// screen area and 16% down from its top (Alfred's upper-third placement).
+/// Clamped to the left/top edge of the visible frame.
+fn panel_position(geom: (f64, f64, f64, f64), panel_w: f64) -> (f64, f64) {
+    let (x0, top, w, h) = geom;
+    let x = (x0 + (w - panel_w) / 2.0).max(x0);
+    let y = (top + h * PANEL_TOP_FRACTION).max(top);
+    (x, y)
+}
+
+/// Tallest panel the visible frame can hold below the 16% top anchor: the
+/// window's top edge stays fixed while results grow downward, so the available
+/// room is everything from the anchor to just above the visible bottom (Dock).
+fn panel_max_height(geom: (f64, f64, f64, f64)) -> u32 {
+    let (_, _, _, h) = geom;
+    let avail = h - h * PANEL_TOP_FRACTION - PANEL_BOTTOM_MARGIN;
+    avail.floor().clamp(PANEL_MIN_H as f64, PANEL_MAX_H as f64) as u32
+}
+
+/// Clamp a requested content height to the active display's usable range.
+/// Returns `(effective_height, was_capped_by_screen)`.
+fn panel_effective_height(geom: (f64, f64, f64, f64), requested: u32) -> (u32, bool) {
+    let requested = requested.clamp(PANEL_MIN_H, PANEL_MAX_H);
+    let max_h = panel_max_height(geom);
+    (requested.min(max_h), requested > max_h)
+}
+
 pub fn run(hotkey: Option<&str>) -> Result<(), String> {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let shared = Arc::new(Shared::default());
+    let initial_geom = panel_screen_geometry(PANEL_WIDTH);
+    shared.max_panel_h.store(
+        initial_geom.map(panel_max_height).unwrap_or(PANEL_MAX_H),
+        std::sync::atomic::Ordering::SeqCst,
+    );
 
     // warm the document index off-thread (self-built scope index like
     // Alfred's; keeps /search off Spotlight entirely while typing)
@@ -512,13 +612,10 @@ pub fn run(hotkey: Option<&str>) -> Result<(), String> {
         .with_decorations(false)
         .with_always_on_top(true)
         .with_visible(false)
-        .with_inner_size(tao::dpi::LogicalSize::new(718.0, 71.0));
-    if let Some(m) = event_loop.primary_monitor() {
-        let size = m.size().to_logical::<f64>(m.scale_factor());
-        builder = builder.with_position(tao::dpi::LogicalPosition::new(
-            (size.width - 718.0) / 2.0,
-            size.height * 0.16,
-        ));
+        .with_inner_size(tao::dpi::LogicalSize::new(PANEL_WIDTH, PANEL_MIN_H as f64));
+    if let Some(geom) = initial_geom {
+        let (x, y) = panel_position(geom, PANEL_WIDTH);
+        builder = builder.with_position(tao::dpi::LogicalPosition::new(x, y));
     }
     let window = builder.build(&event_loop).map_err(|e| format!("window: {e}"))?;
 
@@ -579,8 +676,15 @@ pub fn run(hotkey: Option<&str>) -> Result<(), String> {
             .map_err(|e| format!("socket: {e}"))?;
         let proxy_s = event_loop.create_proxy();
         std::thread::spawn(move || {
-            for _ in listener.incoming() {
-                let _ = proxy_s.send_event(UserEvent(SHOW));
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                use std::io::Read;
+                let mut buf = [0u8; 16];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                // `ralfred gui` connects without writing (summon). The System
+                // "preferences" action writes "prefs" to raise that window.
+                let event = if buf[..n].starts_with(b"prefs") { PREFS } else { SHOW };
+                let _ = proxy_s.send_event(UserEvent(event));
             }
         });
     }
@@ -719,6 +823,27 @@ pub fn run(hotkey: Option<&str>) -> Result<(), String> {
                     window.set_visible(false);
                     shown = false;
                 } else {
+                    // Re-anchor on every summon: the Dock can change size, the
+                    // menu bar can hide, or the pointer may be on another
+                    // display. Without this the panel kept its startup point
+                    // (or a stale spot) and could sit under the Dock.
+                    let geom = panel_screen_geometry(PANEL_WIDTH);
+                    let h = match geom {
+                        Some(g) => {
+                            let max_h = panel_max_height(g);
+                            shared
+                                .max_panel_h
+                                .store(max_h, std::sync::atomic::Ordering::SeqCst);
+                            panel_effective_height(g, last_h).0
+                        }
+                        None => last_h.clamp(PANEL_MIN_H, PANEL_MAX_H),
+                    };
+                    last_h = h;
+                    window.set_inner_size(tao::dpi::LogicalSize::new(PANEL_WIDTH, h as f64));
+                    if let Some(geom) = geom {
+                        let (x, y) = panel_position(geom, PANEL_WIDTH);
+                        window.set_outer_position(tao::dpi::LogicalPosition::new(x, y));
+                    }
                     window.set_visible(true);
                     window.set_focus();
                     shown = true;
@@ -727,7 +852,14 @@ pub fn run(hotkey: Option<&str>) -> Result<(), String> {
                 }
             }
             Event::UserEvent(UserEvent(k)) if k == RESIZE => {
-                let h = shared.resize_to.load(std::sync::atomic::Ordering::SeqCst).clamp(71, 972);
+                let max_h = shared
+                    .max_panel_h
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                    .max(PANEL_MIN_H);
+                let h = shared
+                    .resize_to
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                    .clamp(PANEL_MIN_H, max_h);
                 if shown && last_h != h {
                     last_h = h;
                     // keep the panel's TOP edge fixed: the list grows downward like Alfred's
@@ -735,7 +867,7 @@ pub fn run(hotkey: Option<&str>) -> Result<(), String> {
                         let sc = window.scale_factor();
                         (p.x as f64 / sc, p.y as f64 / sc)
                     });
-                    window.set_inner_size(tao::dpi::LogicalSize::new(718.0, h as f64));
+                    window.set_inner_size(tao::dpi::LogicalSize::new(PANEL_WIDTH, h as f64));
                     if let Some((x, y)) = keep {
                         window.set_outer_position(tao::dpi::LogicalPosition::new(x, y));
                     }
@@ -983,5 +1115,60 @@ mod tests {
         assert_eq!(url_decode("%é"), "%é");
         assert_eq!(url_decode("100%"), "100%");
         assert_eq!(url_decode("%zz"), "%zz");
+    }
+}
+
+#[cfg(test)]
+mod panel_geometry_tests {
+    use super::{panel_effective_height, panel_max_height, panel_position};
+
+    /// The panel must sit inside the *visible* frame (below the menu bar and
+    /// above the Dock), horizontally centred, 16% down. On a laptop with the
+    /// Dock at the bottom, `display height * 0.16` used to be too low and the
+    /// result list ended up behind the Dock; the usable height must drive it.
+    #[test]
+    fn panel_position_centres_in_visible_frame_and_stays_above_dock() {
+        // 1440x900 display: menu bar 25, Dock 70 -> visible h = 805
+        // Cocoa visibleFrame = (0, 70, 1440, 805) -> top = 900 - (70+805) = 25
+        let geom = (0.0, 25.0, 1440.0, 805.0);
+        let (x, y) = panel_position(geom, 718.0);
+        assert_eq!(x, (1440.0 - 718.0) / 2.0);
+        assert_eq!(y, 25.0 + 805.0 * 0.16);
+        let bottom = y + 71.0;
+        assert!(bottom < 25.0 + 805.0, "panel top row must be above the Dock: {y}..{bottom}");
+        // the old full-display formula would have been lower than the visible
+        // top on a short screen; assert the corrected formula differs there.
+        let old = 900.0 * 0.16;
+        assert!((y - old).abs() > 1.0, "visible-frame placement must differ from the old formula");
+    }
+
+    #[test]
+    fn panel_position_never_goes_negative_or_left_of_visible_origin() {
+        // tiny usable strip + panel wider than it: clamped to the origin
+        let (x, y) = panel_position((100.0, 5.0, 500.0, 300.0), 718.0);
+        assert_eq!(x, 100.0);
+        assert_eq!(y, 5.0 + 300.0 * 0.16);
+        assert!(x >= 100.0 && y >= 5.0);
+    }
+
+    #[test]
+    fn panel_height_is_capped_above_the_dock() {
+        // 1440x900 display: visible area is 805px tall below the menu bar and
+        // above the Dock. A full 20-row result list (972px) cannot fit below
+        // the 16% anchor, so the host must clamp the window and the frontend
+        // must scroll its list instead of growing under the Dock.
+        let geom = (0.0, 25.0, 1440.0, 805.0);
+        let max_h = panel_max_height(geom);
+        let (_, y) = panel_position(geom, 718.0);
+        assert!(y + max_h as f64 <= 25.0 + 805.0 - 10.0, "panel must stay above Dock");
+        let (eff, capped) = panel_effective_height(geom, 972);
+        assert_eq!(eff, max_h);
+        assert!(capped);
+        // A short first result still fits and is not marked capped.
+        let (eff, capped) = panel_effective_height(geom, 117);
+        assert_eq!(eff, 117);
+        assert!(!capped);
+        // Very small visible strips never produce an unusable window.
+        assert_eq!(panel_max_height((0.0, 0.0, 1440.0, 60.0)), 71);
     }
 }

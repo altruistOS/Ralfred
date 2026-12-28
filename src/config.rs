@@ -88,14 +88,26 @@ fn default_web_search_engine() -> String {
 }
 
 
+/// The web-search keyword map every install ships with. Kept as a function so
+/// `Config::default()` and `Config::load()` (via `seed_default_web_search`) can
+/// never drift apart. The custom sites follow the user's own Alfred custom
+/// searches: Bilibili, Zhihu, Bing (cn), GitHub repositories.
+pub fn default_web_search_map() -> Vec<(&'static str, &'static str)> {
+    vec![
+        ("g", "https://www.google.com/search?q={query}"),
+        ("yt", "https://www.youtube.com/results?search_query={query}"),
+        ("wiki", "https://en.wikipedia.org/wiki/{query}"),
+        ("bb", "https://search.bilibili.com/all?keyword={query}"),
+        ("zh", "https://www.zhihu.com/search?type=content&q={query}"),
+        ("bi", "https://cn.bing.com/search?q={query}"),
+        ("gt", "https://github.com/search?q={query}&type=repositories"),
+    ]
+}
+
 impl Default for Config {
     fn default() -> Self {
         let mut web = std::collections::HashMap::new();
-        for (k, u) in [
-            ("g", "https://www.google.com/search?q={query}"),
-            ("yt", "https://www.youtube.com/results?search_query={query}"),
-            ("wiki", "https://en.wikipedia.org/wiki/{query}"),
-        ] {
+        for (k, u) in default_web_search_map() {
             web.insert(k.into(), u.into());
         }
         Self {
@@ -133,16 +145,32 @@ impl Config {
     /// defaults; reading never writes. (It used to persist the defaults as a
     /// side effect, so any concurrent reader could overwrite a configuration
     /// another writer had just saved — see SPEC §8.13.)
+    ///
+    /// `web_search` is *seeded* rather than replaced: keywords the user has
+    /// added or customised always win, but a shipped default keyword the user
+    /// does not have yet (e.g. an install upgraded from an older release) is
+    /// offered so that "发版默认搜索项" really are present on every install.
+    /// This is read-only (load never writes), so no side effects.
     pub fn load() -> Self {
         let path = global_config_path();
         if path.exists() {
             if let Ok(s) = std::fs::read_to_string(&path) {
-                if let Ok(cfg) = serde_json::from_str::<Config>(&s) {
+                if let Ok(mut cfg) = serde_json::from_str::<Config>(&s) {
+                    cfg.seed_default_web_search();
                     return cfg;
                 }
             }
         }
         Self::default()
+    }
+
+    /// Fill in shipped default search keywords that are missing from this
+    /// configuration. Existing keywords are never overwritten: a user's custom
+    /// URL for `g` stays theirs.
+    pub fn seed_default_web_search(&mut self) {
+        for (k, u) in default_web_search_map() {
+            self.web_search.entry(k.to_string()).or_insert_with(|| u.to_string());
+        }
     }
 
     pub fn save(&self) -> std::io::Result<()> {

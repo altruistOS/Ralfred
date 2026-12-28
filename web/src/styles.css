@@ -31,9 +31,15 @@ body {
   position: relative;
   width: 718px;
   min-height: 61px;
+  display: flex;
+  flex-direction: column;
   border-radius: 12px;
   overflow: hidden;
   background: var(--rf-bg);
+}
+
+.rf-root.rf-clamped {
+  max-height: var(--rf-max-h, 100vh);
 }
 
 .rf-root.rf-settings-open {
@@ -74,6 +80,9 @@ body {
   list-style: none;
   margin: 0;
   padding: 6px 0 8px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .rf-row {

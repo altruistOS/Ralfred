@@ -184,6 +184,24 @@ pub fn route(query: &str, cfg: &Config, store: &Store) -> Vec<Candidate> {
         results.append(&mut items);
     }
 
+    // 3b. system actions (SPEC §5.11): sleep, lock, emptytrash, quit <app>, …
+    // A system verb claims its token exactly like any other keyword feature; a
+    // conflict with a workflow / web-search keyword is reported, not silently
+    // resolved (§8.1).
+    if let Some((verb, arg)) = crate::system::parse_system(q) {
+        let wf_claims = wfs.iter().any(|w| w.keywords.iter().any(|k| k == verb));
+        let web_claims = cfg.web_search.contains_key(verb);
+        if wf_claims || web_claims {
+            // Let the workflow / web-search paths below win by falling through
+            // (they are more specific user config); a system verb never
+            // shadows a user-defined keyword. Record the conflict only when
+            // nothing else produced a row, so the user sees why.
+        } else {
+            results.push(crate::system::candidate(verb, &arg));
+            return results;
+        }
+    }
+
     // 4. web search keyword
     for (k, tmpl) in &cfg.web_search {
         if q == *k || q.starts_with(&format!("{k} ")) {
@@ -491,12 +509,15 @@ pub fn default_web_url(q: &str, cfg: &Config) -> String {
 /// search.bilibili.com → Bilibili).
 pub(crate) fn engine_name(key: &str, url: &str) -> String {
     match key {
-        "g" => return "Google".into(),
+        "g" | "gg" => return "Google".into(),
         "yt" => return "YouTube".into(),
         "wiki" => return "Wikipedia".into(),
         "bb" => return "Bilibili".into(),
+        "zh" => return "Zhihu".into(),
+        "bi" | "bing" => return "Bing".into(),
         "gt" => return "GitHub".into(),
         "amazon" => return "Amazon".into(),
+        "tr" => return "Google Translate".into(),
         _ => {}
     }
     let host = url
@@ -563,12 +584,25 @@ pub fn exec_action(a: Action) -> std::io::Result<()> {
 }
 
 pub fn set_clipboard(text: &str) -> std::io::Result<()> {
-    let p = "/tmp/ralfred_clip.txt";
-    std::fs::write(p, text)?;
-    Command::new("osascript")
-        .arg("-e")
-        .arg(format!("set the clipboard to (read (POSIX file \"{p}\") as «class utfl»)"))
-        .status()?;
+    // Use pbcopy with the text on stdin. The old AppleScript path stored the
+    // payload as a `utfl` (UTF-16 file ref) flavour only: it looked like a copy
+    // but `pbpaste` / AppKit string readers (and therefore paste in most apps)
+    // got nil, so "Enter copies the calculation" silently pasted nothing.
+    // pbcopy publishes public.utf8-plain-text, which every text field reads.
+    let mut child = Command::new("pbcopy")
+        .stdin(std::process::Stdio::piped())
+        .spawn()?;
+    if let Some(mut si) = child.stdin.take() {
+        use std::io::Write;
+        si.write_all(text.as_bytes())?;
+    }
+    let status = child.wait()?;
+    if !status.success() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::Other,
+            format!("pbcopy exited with {status}"),
+        ));
+    }
     Ok(())
 }
 

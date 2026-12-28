@@ -40,6 +40,15 @@ chk "conv-hour-s"       "3600"   "$($R calc '1 hour to s')"
 $R calc "1 m to s" 2>/dev/null && { echo "  FAIL  conv-cross-cat (should fail)"; FAIL=$((FAIL+1)); FAILED_LIST+=("conv-cross-cat"); } || { echo "  PASS  conv-cross-cat"; PASS=$((PASS+1)); }
 $R calc "1/0" 2>/dev/null && { echo "  FAIL  div-zero (should fail)"; FAIL=$((FAIL+1)); FAILED_LIST+=("div-zero"); } || { echo "  PASS  div-zero"; PASS=$((PASS+1)); }
 chk "calc-via-route"    "calculation" "$($R '2+2')"
+# Alfred-5 calculator phrasings and unit aliases (added so the calculator matches Alfred)
+chk "calc-percent-of"    "60"            "$($R '30% of 200' | head -1 | cut -f2)"
+chk "calc-percent-off"   "140"           "$($R '30% off 200' | head -1 | cut -f2)"
+chk "calc-inches-cm"     "25.4 cm"       "$($R calc '10 inches to cm')"
+chk "calc-hours-minutes" "120 minutes"   "$($R calc '2 hours to minutes')"
+chk "calc-lbs-kg"        "2.267962 kg"   "$($R calc '5 lbs to kg')"
+chk "calc-miles-km"      "1.864114 miles" "$($R calc '3 kilometers to miles')"
+chk "calc-inch-in"       "10 in = 25.4 cm" "$($R calc '10 in to cm')"
+chk "calc-arrow-conv"    "10 km = 6.213712 mi" "$($R calc '10 km → mi')"
 
 echo "== 2. snippets =="
 $R snippet sig "Best regards" > /dev/null
@@ -250,6 +259,20 @@ chk "app-search"      "Safari"     "$($R safari | head -1)"
 chk "app-search2"     "application" "$($R terminal | head -1)"
 chk "web-kw"          "google.com/search?q=rust" "$($R 'g rust' | head -1)"
 chk "web-kw-label"    "web search" "$($R 'g x' | head -1)"
+# shipped default web-search keywords (the user's own custom sites are defaults now)
+chk "web-kw-bb"       "search.bilibili.com" "$($R 'bb rust' | head -1)"
+chk "web-kw-zh"       "zhihu.com"           "$($R 'zh rust' | head -1)"
+chk "web-kw-bi"       "cn.bing.com"         "$($R 'bi rust' | head -1)"
+chk "web-kw-gt"       "github.com/search"   "$($R 'gt rust' | head -1)"
+chk "web-kw-wiki"     "wikipedia.org"       "$($R 'wiki rust' | head -1)"
+chk "web-kw-yt"       "youtube.com"         "$($R 'yt rust' | head -1)"
+# a config written before these defaults existed still offers them (seed on load)
+SEED_HOME="$H/seed_cfg"
+mkdir -p "$SEED_HOME/Alfred.alfredpreferences/preferences/global"
+printf '{"web_search":{"g":"https://www.google.com/search?q={query}","zz":"https://example.com/?q={query}"}}' \
+  > "$SEED_HOME/Alfred.alfredpreferences/preferences/global/ralfred_config.json"
+chk "web-kw-seeded-old-config" "search.bilibili.com" "$(RALFRED_HOME=$SEED_HOME $R 'bb rust' | head -1)"
+chk "web-kw-kept-custom"       "example.com"         "$(RALFRED_HOME=$SEED_HOME $R 'zz rust' | head -1)"
 chk "path-cand"       "/Volumes/Elements-Mini/GitHub" "$($R '/Volumes/Elements-Mini/GitH' | head -1)"
 chk "path-file"       "folder" "$($R '/tmp' | head -1)"
 # recency ranking: record Safari usage, ensure it still ranks first for 'sa'
@@ -261,6 +284,49 @@ echo "clip-e2e-abc" | $R clipboard --push
 chk "clip-push-list"  "clip-e2e-abc" "$($R clipboard)"
 chk "clip-search"     "clip-e2e-abc" "$($R clipboard abc)"
 chk "clip-route"      "clipboard" "$($R ',abc' | head -1)"
+
+echo "== 4b. system actions (SPEC 5.11) =="
+chk "sys-sleep"      "Sleep"        "$($R 'sleep' | head -1)"
+chk "sys-lock"       "Lock Screen"  "$($R 'lock' | head -1)"
+chk "sys-emptytrash" "Empty Trash"  "$($R 'emptytrash' | head -1)"
+chk "sys-quit-app"   "Quit Safari"  "$($R 'quit Safari' | head -1)"
+chk "sys-eject"      "Eject"        "$($R 'eject Macintosh HD' | head -1)"
+chk "sys-hide"       "Hide Others"  "$($R 'hide' | head -1)"
+chk "sys-screensaver" "Screen Saver" "$($R 'screensaver' | head -1)"
+chk "sys-forcequit"   "Force Quit Applications…" "$($R 'forcequit' | head -1)"
+chk "sys-forcequit-app" "Force Quit Safari" "$($R 'forcequit Safari' | head -1)"
+chk "sys-preferences" "Ralfred Preferences…" "$($R 'preferences' | head -1)"
+chk "sys-help"        "Help" "$($R 'help' | head -1)"
+chk "sys-verb-via-route" "action|system:" "$($R 'sleep' | head -1)"
+# a workflow keyword must win over a system verb of the same name (SPEC 8.1)
+mkdir -p "$H/Alfred.alfredpreferences/preferences/workflows/sw_and_sleep.wfunpack"
+cat > "$H/Alfred.alfredpreferences/preferences/workflows/sw_and_sleep.wfunpack/info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+ <key>bundleid</key><string>com.test.swandsleep</string>
+ <key>name</key><string>Sleep Test Workflow</string>
+ <key>objects</key><array>
+   <dict><key>uid</key><string>kw1</string><key>type</key><string>alfred.workflow.input.keyword</string>
+     <key>config</key><dict><key>keyword</key><string>sleep</string><key>text</key><string>'workflow sleep {query}'</string></dict></dict>
+ </array></dict></plist>
+PLIST
+chk "sys-wf-wins" "Sleep Test Workflow" "$($R 'sleep' | head -1)"
+rm -rf "$H/Alfred.alfredpreferences/preferences/workflows/sw_and_sleep.wfunpack"
+
+echo "== 5b. clipboard copy format (enter on a calculation copies plain text) =="
+# RALFRED_NOACT=1 normally suppresses action side effects, so the one check that
+# really writes the system pasteboard runs the binary WITHOUT the guard, then
+# restores whatever the user had on the clipboard.
+pb_before="$(pbpaste 2>/dev/null || true)"
+env -u RALFRED_NOACT "$R" '2+2' --open > /dev/null 2>&1
+got="$(pbpaste 2>/dev/null || true)"
+if [ "$got" = "4" ]; then
+  echo "  PASS  calc-enter-copies-plain-text"; PASS=$((PASS+1))
+else
+  echo "  FAIL  calc-enter-copies-plain-text (pbpaste='$got')"; FAIL=$((FAIL+1)); FAILED_LIST+=("calc-enter-copies-plain-text")
+fi
+printf '%s' "$pb_before" | pbcopy 2>/dev/null || true
 
 echo "== 6. universal actions =="
 echo hello > "$H/target.txt"

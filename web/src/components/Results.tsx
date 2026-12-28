@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import type { SearchResult } from '../state'
 
 interface Props {
@@ -15,8 +16,18 @@ interface Props {
  * (⌘1 opens row 0 — the same mapping the keyboard handler uses).
  */
 export function Results({ id, items, sel, onSel, onExec }: Props) {
+  const listRef = useRef<HTMLUListElement>(null)
+  // When the host caps the panel above the Dock the list scrolls internally;
+  // keep the keyboard-selected row visible (Alfred behaviour).
+  useEffect(() => {
+    const row = listRef.current?.children[sel] as HTMLElement | undefined
+    if (row && typeof row.scrollIntoView === 'function') {
+      row.scrollIntoView({ block: 'nearest' })
+    }
+  }, [sel, items])
+
   return (
-    <ul id={id} className="rf-list" role="listbox" aria-label="Search results">
+    <ul ref={listRef} id={id} className="rf-list" role="listbox" aria-label="Search results">
       {items.map((it, i) => (
         <li
           key={i + '|' + it.k + '|' + it.t}

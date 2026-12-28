@@ -7,6 +7,12 @@ use std::path::Path;
 
 pub fn act(r: &Candidate, store: &Store) {
     if let Some(a) = &r.action {
+        // system actions carry the whole tag (`system:sleep:`) — the verb and
+        // its argument contain colons themselves, so hand over the raw tag.
+        if a.starts_with("system:") {
+            let _ = crate::system::run(a);
+            return;
+        }
         // workflow action tag: "<type>:<target>"
         let (typ, target) = a.split_once(':').unwrap_or((a.as_str(), ""));
         if typ.contains("openurl") {
@@ -110,7 +116,10 @@ pub fn act(r: &Candidate, store: &Store) {
             }
         }
         Kind::Calc => {
+            // Alfred 5: Enter on a calculation copies the result to the clipboard
+            // (and closes the panel) — the answer is the paste-ready payload.
             let _ = router::exec_action(Action::CopyText(r.title.clone()));
+            store.record_use(&r.title, "calc");
         }
         _ => {
             if let Some(p) = &r.path {
